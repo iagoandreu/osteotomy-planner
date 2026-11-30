@@ -1,0 +1,13 @@
+{
+    "autodeskProduct": "Fusion",
+    "type": "addin",
+    "id": "83f4f16f-5aff-4374-90ab-6b550eaed21d",
+    "author": "Iago Andreu",
+    "description": {
+        "": "Osteotomy workflow in one tabbed dialog: fragments and their rigid move, screw trajectories, drill trajectories synced through the move, then guide and output."
+    },
+    "version": "0.1.0",
+    "runOnStartup": true,
+    "supportedOS": "windows|mac",
+    "editEnabled": true
+}
