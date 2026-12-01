@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force -Path $dst | Out-Null
 $cache = Join-Path $dst '__pycache__'
 if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
 
-foreach ($f in @('psi_tab.py', 'OsteotomyPlanner.py', 'osp_core.py', 'osp_link.py', 'OsteotomyPlanner.manifest')) {
+foreach ($f in @('psi_tab.py', 'OsteotomyPlanner.py', 'osp_core.py', 'osp_link.py', 'osp_edit.py', 'osp_build.py', 'osp_engine.py', 'osp_template.json', 'OsteotomyPlanner.manifest')) {
     Copy-Item -LiteralPath (Join-Path $src $f) -Destination $dst -Force
 }
 # Copy-Item -Recurse into a directory that ALREADY holds one of the same name
