@@ -8,16 +8,18 @@ One dialog, five tabs, one case state stored in the design:
            osteotomy (the guide sits on it) and the RECONSTRUCTION after it, gap closed
            with a loft or a round (the implant sits on it).
   Screws   trajectory lines (sketch lines, final position) tagged with fragment + role.
-  Drills   Sync: every tagged line gets a twin in 'Drill trajectories' (initial position):
-           distal lines through T, proximal lines unchanged. Optional parametric drill
-           cylinders (pipes) along the twins for Guide Base.
+           They live in ONE editable sketch, 'Screw trajectories (editable)' (Bone Screw).
+  Drills   Sync: every tagged line gets a parametric drill in the Drills component - a pipe
+           along the line itself, then (distal) a Move by T into the initial position.
+           Editing a line moves its screw, its drill and the guide built on it; no copy.
   Build    opens Guide Base with the guide bone (whole, pre-op) or the implant bone
            (reconstruction, post-op) already picked, or Bone Curve.
   Output   opens Polygon Trim or Batch STL Export.
 
-OK runs the active tab's action. Identity is by attributes (traj_id, twin_of), never by
-order. The design must be parametric: the twins, pipes and joints live in the timeline.
+OK runs the active tab's action. Identity is by attributes (traj_id, drill_of), never by
+order. The design must be parametric: the pipes, moves and joints live in the timeline.
 """
+import hashlib
 import json
 import math
 import os
@@ -38,19 +40,18 @@ L = osp_link
 
 LOG_PATH = os.path.join(ADDIN_DIR, 'OsteotomyPlanner.log')
 RES_DIR = os.path.join(ADDIN_DIR, 'resources')
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 CMD_ID = 'OsteotomyPlanner_Plan'
 CMD_NAME = 'Osteotomy Planner'
 PANELS = ['SolidCreatePanel']
 TOOLTIP = ('Osteotomy workflow in one dialog: fragments and their rigid move, screw '
            'trajectories, drill trajectories synced through the move, then guide and output.')
 GROUP = 'OsteotomyPlanner'
-SCREW_SKETCH = 'Screw trajectories'
-DRILL_SKETCH = 'Drill trajectories'
+SCREW_SKETCH = 'Screw trajectories (editable)'   # Bone Screw's sketch; older designs: 'Screw trajectories'
 DRILL_COMP = 'Drills'
 BS_GROUP = 'BoneScrew'          # Bone Screw tags its lines ('trajectory' = name)
 RMS_WARN_MM = 0.05
-TWIN_TOL_MM = 1e-4
+DRILL_TOL_MM = 1e-3
 CM = 10.0
 MM = 0.1
 
@@ -314,38 +315,21 @@ def untag_lines(lines):
 
 
 # --------------------------------------------------------------------------- #
-# sync
+# sync: parametric drills
 # --------------------------------------------------------------------------- #
 
-def _drill_sketch(des):
+def _drill_comp(des):
     root = des.rootComponent
-    comp = None
     for o in root.occurrences:
         if o.component.name == DRILL_COMP:
-            comp = o.component
-            occ = o
-            break
-    if comp is None:
-        occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
-        comp = occ.component
-        comp.name = DRILL_COMP
-    sk = next((s for s in comp.sketches if s.name == DRILL_SKETCH), None)
-    if sk is None:
-        sk = comp.sketches.add(comp.xYConstructionPlane)
-        sk.name = DRILL_SKETCH
-    return comp, occ, sk
-
-
-def _to_sketch(sk, occ, p):
-    q = adsk.core.Point3D.create(*p)
-    m = occ.transform2.copy()
-    if not m.isEqualTo(adsk.core.Matrix3D.create()):
-        m.invert()
-        q.transformBy(m)
-    return sk.modelToSketchSpace(q)
+            return o.component, o
+    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    occ.component.name = DRILL_COMP
+    return occ.component, occ
 
 
 def twins(des):
+    """Legacy one-shot copies made by Sync before 0.2.0 (they do not follow edits)."""
     out = {}
     for a in des.findAttributes(GROUP, 'twin_of'):
         ln = adsk.fusion.SketchLine.cast(a.parent)
@@ -354,88 +338,142 @@ def twins(des):
     return out
 
 
-def _move_point(sk, occ, sp, target):
-    cur = sp.geometry
-    q = _to_sketch(sk, occ, target)
-    v = adsk.core.Vector3D.create(q.x - cur.x, q.y - cur.y, q.z - cur.z)
-    if v.length > 1e-12:
-        sp.move(v)
+def T_hash(T):
+    return hashlib.sha1(json.dumps([round(c, 9) for c in T]).encode()).hexdigest()[:12]
 
 
-def sync(des, diam_screw_mm=2.4, diam_kwire_mm=2.0, cylinders=True):
-    """Twin every tagged trajectory into 'Drill trajectories'. Returns a report."""
+def local_move(T, occ):
+    """T (world, final -> initial) expressed in the Drills component's own space."""
+    O = list(occ.transform2.asArray())
+    if all(abs(O[k] - (1.0 if k % 5 == 0 else 0.0)) < 1e-12 for k in range(16)):
+        return list(T)
+    return L.mul(L.invert(O), L.mul(T, O))
+
+
+def _feature_of(des, ent, key, cls):
+    a = ent.attributes.itemByName(GROUP, key)
+    if not a:
+        return None
+    ents = des.findEntityByToken(a.value)
+    f = cls.cast(ents[0]) if ents else None
+    return f if f and f.isValid else None
+
+
+def drill_bodies(des):
+    """Parametric drill bodies: {traj_id: BRepBody (native, in the Drills component)}."""
+    out = {}
+    for a in des.findAttributes(GROUP, 'drill_of'):
+        b = adsk.fusion.BRepBody.cast(a.parent)
+        if b and b.isValid:
+            out[a.value] = b
+    return out
+
+
+def drill_state(des, T=None):
+    """{traj_id: 'ok' | 'missing' | 'stale'} for every tagged trajectory."""
+    T = T if T is not None else stored_T(des)
+    out = {}
+    for tid, (ln, frag, _role) in trajectories(des).items():
+        pipe = _feature_of(des, ln, 'drill_pipe', adsk.fusion.PipeFeature)
+        mv = _feature_of(des, ln, 'drill_move', adsk.fusion.MoveFeature)
+        th = ln.attributes.itemByName(GROUP, 'drill_T')
+        if pipe is None:
+            out[tid] = 'missing'
+        elif (frag == 'distal') != (mv is not None) or (
+                mv is not None and (T is None or th is None or th.value != T_hash(T))):
+            out[tid] = 'stale'
+        else:
+            out[tid] = 'ok'
+    return out
+
+
+def _axis_err_mm(body, occ, a, b):
+    """Largest distance of the wanted ends a, b (world cm) from the drill body's axis."""
+    bd = body.createForAssemblyContext(occ) if occ else body
+    cyl = next((f.geometry for f in bd.faces
+                if f.geometry.surfaceType == adsk.core.SurfaceTypes.CylinderSurfaceType), None)
+    if cyl is None:
+        return float('inf')
+    o, u = cyl.origin, cyl.axis.copy()
+    u.normalize()
+    err = 0.0
+    for p in (a, b):
+        w = adsk.core.Vector3D.create(p[0] - o.x, p[1] - o.y, p[2] - o.z)
+        err = max(err, w.crossProduct(u).length * CM)
+    return err
+
+
+def _make_drill(des, comp, ln, tid, frag, role, diam_mm, T, M):
+    path = comp.features.createPath(ln, False)
+    pin = comp.features.pipeFeatures.createInput(path, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+    pin.sectionSize = adsk.core.ValueInput.createByReal(diam_mm * MM)
+    pipe = comp.features.pipeFeatures.add(pin)
+    pipe.name = 'Drill %s' % tid
+    body = pipe.bodies.item(0)
+    body.name = 'Drill %s %s %.1f' % (tid, role, diam_mm)
+    _set_attr(body, 'drill_of', tid)
+    _set_attr(body, 'fragment', frag)
+    _set_attr(ln, 'drill_pipe', pipe.entityToken)
+    for k in ('drill_move', 'drill_T'):
+        a = ln.attributes.itemByName(GROUP, k)
+        if a:
+            a.deleteMe()
+    if frag == 'distal':
+        m = adsk.core.Matrix3D.create()
+        m.setWithArray(M)
+        mi = comp.features.moveFeatures.createInput2(adsk.core.ObjectCollection.createWithArray([body]))
+        mi.defineAsFreeMove(m)
+        mv = comp.features.moveFeatures.add(mi)
+        mv.name = 'Drill %s to initial' % tid
+        _set_attr(ln, 'drill_move', mv.entityToken)
+        _set_attr(ln, 'drill_T', T_hash(T))
+    return body
+
+
+def sync(des, diam_screw_mm=2.4, diam_kwire_mm=2.0):
+    """One parametric drill per tagged trajectory, built on the trajectory line itself.
+
+    The drill is a pipe along the editable line, in the Drills component; a distal drill
+    is then moved by T (final -> initial) with its own Move feature. Editing the line
+    moves screw, drill and whatever is built on the drill at the next compute - no
+    re-sync. Sync is only needed for new lines, a changed fragment, a new T or diameter.
+    """
     T = stored_T(des)
     if T is None:
         raise RuntimeError('No rigid move stored yet: run the Case tab first.')
     trs = trajectories(des)
     if not trs:
         raise RuntimeError('No tagged trajectory lines: tag them in the Screws tab.')
-    comp, occ, sk = _drill_sketch(des)
-    tw = twins(des)
-    rep = {'created': [], 'moved': [], 'unchanged': [], 'orphans': [], 'max_err_mm': 0.0,
-           'cylinders': []}
+    comp, occ = _drill_comp(des)
+    M = local_move(T, occ)
+    st = drill_state(des, T)
+    rep = {'created': [], 'rebuilt': [], 'kept': [], 'resized': [], 'orphans': [],
+           'legacy_twins': sorted(twins(des)), 'max_err_mm': 0.0}
     for tid, (ln, frag, role) in sorted(trs.items()):
-        p0, p1 = _world(ln.startSketchPoint), _world(ln.endSketchPoint)
-        h = L.line_hash(T, frag, list(p0), list(p1))
-        a, b = L.twin_ends(T, frag, p0, p1)
-        t = tw.get(tid)
-        if t is None:
-            sk.isComputeDeferred = True
-            t = sk.sketchCurves.sketchLines.addByTwoPoints(_to_sketch(sk, occ, a), _to_sketch(sk, occ, b))
-            sk.isComputeDeferred = False
-            t.attributes.add(GROUP, 'twin_of', tid)
-            t.attributes.add(GROUP, 'src_hash', h)
-            rep['created'].append(tid)
+        d = diam_kwire_mm if role == 'kwire' else diam_screw_mm
+        pipe = _feature_of(des, ln, 'drill_pipe', adsk.fusion.PipeFeature)
+        if st[tid] == 'stale':
+            mv = _feature_of(des, ln, 'drill_move', adsk.fusion.MoveFeature)
+            for f in (mv, pipe):
+                if f:
+                    f.deleteMe()
+            pipe = None
+        if pipe is None:
+            body = _make_drill(des, comp, ln, tid, frag, role, d, T, M)
+            rep['rebuilt' if st[tid] == 'stale' else 'created'].append(tid)
         else:
-            old = t.attributes.itemByName(GROUP, 'src_hash')
-            if old and old.value == h:
-                rep['unchanged'].append(tid)
+            if abs(pipe.sectionSize.value - d * MM) > 1e-9:
+                pipe.sectionSize.value = d * MM
+                rep['resized'].append(tid)
             else:
-                _move_point(sk, occ, t.startSketchPoint, a)
-                _move_point(sk, occ, t.endSketchPoint, b)
-                _set_attr(t, 'src_hash', h)
-                rep['moved'].append(tid)
-        _set_attr(t, 'fragment', frag)
-        _set_attr(t, 'role', role)
-        err = max(math.dist(_world(t.startSketchPoint), a), math.dist(_world(t.endSketchPoint), b)) * CM
-        rep['max_err_mm'] = max(rep['max_err_mm'], err)
-        tw[tid] = t
-    for tid, t in tw.items():
-        if tid not in trs:
-            _set_attr(t, 'orphan', '1')
-            rep['orphans'].append(tid)
-        else:
-            o = t.attributes.itemByName(GROUP, 'orphan')
-            if o:
-                o.deleteMe()
-    if cylinders:
-        for tid in sorted(trs):
-            rep['cylinders'].append(drill_cylinder(des, comp, tw[tid], tid, trs[tid][2],
-                                                   diam_kwire_mm if trs[tid][2] == 'kwire' else diam_screw_mm))
-    rep['ok'] = rep['max_err_mm'] < TWIN_TOL_MM
+                rep['kept'].append(tid)
+            body = drill_bodies(des).get(tid) or pipe.bodies.item(0)
+        a, b = L.twin_ends(T, frag, _world(ln.startSketchPoint), _world(ln.endSketchPoint))
+        rep['max_err_mm'] = max(rep['max_err_mm'], _axis_err_mm(body, occ, a, b))
+    rep['orphans'] = sorted(t for t in drill_bodies(des) if t not in trs)
+    rep['ok'] = rep['max_err_mm'] < DRILL_TOL_MM
     _set_attr(des, 'sync_time', time.strftime('%Y-%m-%d %H:%M:%S'))
     return rep
-
-
-def drill_cylinder(des, comp, twin, tid, role, diam_mm):
-    """Parametric pipe along the twin line: follows every later Sync (the line moves)."""
-    tok = twin.attributes.itemByName(GROUP, 'pipe')
-    if tok:
-        ents = des.findEntityByToken(tok.value)
-        f = adsk.fusion.PipeFeature.cast(ents[0]) if ents else None
-        if f and f.isValid:
-            if abs(f.sectionSize.value - diam_mm * MM) > 1e-9:
-                f.sectionSize.value = diam_mm * MM
-            return '%s kept' % tid
-    path = comp.features.createPath(twin, False)
-    pin = comp.features.pipeFeatures.createInput(path, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
-    pin.sectionSize = adsk.core.ValueInput.createByReal(diam_mm * MM)
-    f = comp.features.pipeFeatures.add(pin)
-    f.name = 'Drill %s' % tid
-    for b in f.bodies:
-        b.name = 'Drill %s %s %.1f' % (tid, role, diam_mm)
-    _set_attr(twin, 'pipe', f.entityToken)
-    return '%s created' % tid
 
 
 # --------------------------------------------------------------------------- #
@@ -463,18 +501,15 @@ def _status(des):
         b = bodies.get(k)
         lines.append('%s: %s' % (label, b.name if b else '<b>not set</b>'))
     trs = trajectories(des)
-    tw = twins(des)
     nd = sum(1 for v in trs.values() if v[1] == 'distal')
-    lines.append('Trajectories: %d (%d distal, %d proximal); twins %d' % (len(trs), nd, len(trs) - nd, len(tw)))
-    if T and trs:
-        stale = []
-        for tid, (ln, frag, _r) in trs.items():
-            t = tw.get(tid)
-            h = L.line_hash(T, frag, list(_world(ln.startSketchPoint)), list(_world(ln.endSketchPoint)))
-            a = t.attributes.itemByName(GROUP, 'src_hash') if t else None
-            if not a or a.value != h:
-                stale.append(tid)
-        lines.append('Out of sync: %s' % (', '.join(sorted(stale)) if stale else 'none'))
+    lines.append('Trajectories: %d (%d distal, %d proximal)' % (len(trs), nd, len(trs) - nd))
+    if trs:
+        ds = drill_state(des, T)
+        todo = sorted(t for t, v in ds.items() if v != 'ok')
+        lines.append('Drills to sync: %s' % (', '.join(todo) if todo else 'none (they follow the lines)'))
+    tw = twins(des)
+    if tw:
+        lines.append('Old drill copies (do not follow edits): %s' % ', '.join(sorted(tw)))
     un = untagged_bone_screw_lines(des)
     if un:
         lines.append('Untagged Bone Screw lines: %s' % ', '.join(sorted(n for n, _l in un)))
@@ -520,9 +555,10 @@ def on_created(app, cmd):
     t = inp.addTabCommandInput('tab_drills', 'Drills').children
     t.addValueInput('d_screw', 'Screw drill', 'mm', adsk.core.ValueInput.createByReal(0.24))
     t.addValueInput('d_kwire', 'K-wire drill', 'mm', adsk.core.ValueInput.createByReal(0.20))
-    t.addBoolValueInput('cyl', 'Drill cylinders', True, '', True)
-    t.addTextBoxCommandInput('drill_help', '', 'OK syncs: each tagged line gets its twin in '
-                             '"Drill trajectories" (distal through the move, proximal as is).', 3, True)
+    t.addTextBoxCommandInput('drill_help', '', 'OK syncs: each tagged line gets a drill built on the '
+                             'line itself (distal ones moved to the initial position). Edit the line '
+                             'afterwards and the drill and guide follow; sync again only for new lines, '
+                             'a new move or a new diameter.', 4, True)
 
     t = inp.addTabCommandInput('tab_guide', 'Build').children
     dd = t.addDropDownCommandInput('next_guide', 'Open', adsk.core.DropDownStyles.TextListDropDownStyle)
@@ -607,11 +643,13 @@ def run_tab(app, inp, tab):
             st.pending = NEXT['screws'][0][0]
         return msg, None
     if tab == 'tab_drills':
-        rep = sync(des, inp.itemById('d_screw').value * CM, inp.itemById('d_kwire').value * CM,
-                   inp.itemById('cyl').value)
-        msg = ('Sync: %d created, %d moved, %d unchanged, orphans %s. Max twin error %.2g mm (%s).'
-               % (len(rep['created']), len(rep['moved']), len(rep['unchanged']),
+        rep = sync(des, inp.itemById('d_screw').value * CM, inp.itemById('d_kwire').value * CM)
+        msg = ('Sync: %d created, %d rebuilt, %d resized, %d kept, orphans %s. Max axis error %.2g mm (%s).'
+               % (len(rep['created']), len(rep['rebuilt']), len(rep['resized']), len(rep['kept']),
                   ', '.join(rep['orphans']) or 'none', rep['max_err_mm'], 'OK' if rep['ok'] else 'FAIL'))
+        if rep['legacy_twins']:
+            msg += (' Old drill copies still in "Drill trajectories" (%s): they do not follow edits; '
+                    'delete them and their pipes.' % ', '.join(rep['legacy_twins']))
         return msg, rep
     if tab == 'tab_guide':
         _label, cid, bone_key = BUILD[inp.itemById('next_guide').selectedItem.index]
@@ -714,7 +752,7 @@ def dev_case(app, job):
 
 
 def dev_sync(app, job):
-    return sync(_design(app), job.get('d_screw', 2.4), job.get('d_kwire', 2.0), job.get('cylinders', True))
+    return sync(_design(app), job.get('d_screw', 2.4), job.get('d_kwire', 2.0))
 
 
 DEV_COMMANDS = {'status': dev_status, 'case': dev_case, 'sync': dev_sync}

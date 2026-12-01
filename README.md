@@ -32,8 +32,9 @@ the trajectories, and which drills are out of sync.
    - Copies of one B-Rep solid are fitted on their vertices first (exact, about 1e-13 mm).
    - Above 0.05 mm RMS it warns that the bodies may not be the same fragment.
 2. **Screws**
-   - Draw the trajectories as lines in the sketch **Screw trajectories**, in the final
-     position. Lines made by Bone Screw's parametric mode are found automatically and
+   - Draw the trajectories as lines in the ONE root sketch **Screw trajectories (editable)**
+     (Bone Screw makes it; older designs keep **Screw trajectories**), in the final
+     position. This is the only place a trajectory is edited. Lines made by Bone Screw's parametric mode are found automatically and
      keep their names.
    - Select lines, choose **Fragment** (distal / proximal) and **Role** (screw / kwire),
      and press OK to tag them. Tags are attributes (`traj_id`, `fragment`, `role`), so
@@ -41,21 +42,28 @@ the trajectories, and which drills are out of sync.
    - **Remove tags instead** untags the selection. **Then open Bone Screw** opens it
      after OK.
 3. **Drills**
-   - OK runs **Sync**. Each tagged line gets a twin in **Drill trajectories** (component
-     **Drills**): distal lines go through T, proximal lines are copied unchanged.
-   - Only lines whose source changed are moved; the source hash covers the ends, the
-     fragment and T. Twins whose screw is gone are reported as orphans and are not
-     deleted.
-   - **Drill cylinders** adds a parametric pipe along each twin (screw drill 2.4 mm,
-     K-wire 2.0 mm by default) that follows later syncs.
-   - Check: the largest distance between a twin and its transformed source must stay
-     below 1e-4 mm. The message reports it as OK or FAIL.
+   - OK runs **Sync**. Each tagged line gets a drill in component **Drills**: a pipe
+     along the trajectory line ITSELF (screw drill 2.4 mm, K-wire 2.0 mm by default),
+     then, for a distal line, a Move feature by T into the initial position. Proximal
+     drills stay where the line is.
+   - There is no copy of the line, so editing a trajectory moves its screw, its drill
+     and the guide tube and hole built on it (Guide Base 0.4+) at the next compute -
+     no re-sync. Sync again only for new lines, a changed fragment, a new T (that
+     drill is rebuilt) or a new diameter.
+   - Drill bodies carry `drill_of` = the trajectory id. Drills whose line is gone are
+     reported as orphans and are not deleted.
+   - Designs synced before 0.2 have twin lines in **Drill trajectories**; they do not
+     follow edits. Sync reports them; delete them and their pipes once the new drills
+     are in.
+   - Check: the largest distance between a drill's axis and its transformed line must
+     stay below 1e-3 mm. The message reports it as OK or FAIL.
 4. **Build**
    - Opens Guide Base or Bone Curve with the bone already picked: the whole bone for the
      guide, the reconstruction for the implant.
    - The pick is passed as a one-shot design attribute (`OsteotomyPlanner/next_bone`),
      which Bone Guide reads when its dialog opens.
-   - Guide Base takes the drill cylinders as its drills.
+   - Guide Base takes the drill cylinders as its drills, and builds round tubes and holes
+     on their trajectory lines.
 5. **Output**: opens Polygon Trim or Batch STL Export.
 
 ## Files
@@ -63,7 +71,7 @@ the trajectories, and which drills are out of sync.
 | File | What it is |
 |---|---|
 | `OsteotomyPlanner.py` | Shell: registers the command and hot-reloads the core on each event. |
-| `osp_core.py` | Dialog, case storage, tagging, sync, drill cylinders. |
+| `osp_core.py` | Dialog, case storage, tagging, sync (parametric drills on the lines). |
 | `osp_link.py` | Rigid-link maths (stdlib only): Horn fit, ICP, inverse, twin ends, source hash. |
 | `tests/test_link.py` | Verification with a known T: `py -3.10 tests/test_link.py`. |
 | `psi_tab.py` | Shared PSI toolbar tab (same file in every add-in of the suite). |
@@ -76,8 +84,11 @@ the trajectories, and which drills are out of sync.
 ## Validation
 
 The output is clinical geometry, so every case keeps its evidence: the T RMS and method
-stored in the design, and the twin error reported by each sync. `tests/test_link.py`
+stored in the design, and the drill-axis error reported by each sync. `tests/test_link.py`
 checks the maths against a known T. In a real distal-radius case (9 screws, 5 distal,
 4 proximal) the B-Rep vertex fit gave RMS 1.5e-13 mm and every twin matched its
-transformed source to 0.0 mm. The exact fit gives |dT| < 1e-9, and ICP stays
+transformed source to 0.0 mm. In 0.2 a test design (one distal, one proximal line on
+a block) gave drill, guide tube and guide hole axes 0.0000 deg / 0.0000 mm off the
+transformed line both after Sync and after editing both lines and recomputing, with
+the tube's 0.4 mm gap to the bone kept. The exact fit gives |dT| < 1e-9, and ICP stays
 within 0.5 mm on a resampled copy.
