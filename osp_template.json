@@ -1,0 +1,224 @@
+{
+ "version": 1,
+ "side": "R",
+ "frame": "start and dir in the side-neutral frame (r, v, z) with v = s*cross(z, r); start relative to origin (tip|ost)",
+ "ref_widths": {
+  "dist_r": 31.86,
+  "dist_v": 24.54,
+  "shaft_r": 18.5,
+  "shaft_v": 13.09
+ },
+ "lines": [
+  {
+   "id": "H1",
+   "fragment": "distal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "tip",
+   "start": [
+    -11.621,
+    -8.126,
+    -19.32
+   ],
+   "dir": [
+    0.0291,
+    0.9673,
+    0.2518
+   ],
+   "len": 20.2,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H2",
+   "fragment": "distal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "tip",
+   "start": [
+    -18.378,
+    -8.058,
+    -20.628
+   ],
+   "dir": [
+    -0.0231,
+    0.9863,
+    0.1635
+   ],
+   "len": 20.0,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H3",
+   "fragment": "distal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "tip",
+   "start": [
+    -4.554,
+    -7.967,
+    -18.448
+   ],
+   "dir": [
+    0.1746,
+    0.9505,
+    0.257
+   ],
+   "len": 16.0,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H4",
+   "fragment": "distal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "tip",
+   "start": [
+    -14.866,
+    -4.432,
+    -26.231
+   ],
+   "dir": [
+    -0.1379,
+    0.9868,
+    0.0844
+   ],
+   "len": 13.9,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H5",
+   "fragment": "distal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "tip",
+   "start": [
+    -7.063,
+    -3.537,
+    -25.023
+   ],
+   "dir": [
+    0.215,
+    0.9577,
+    0.191
+   ],
+   "len": 14.0,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H6",
+   "fragment": "proximal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "ost",
+   "start": [
+    3.502,
+    -7.289,
+    -4.915
+   ],
+   "dir": [
+    -0.0984,
+    0.9942,
+    0.0424
+   ],
+   "len": 12.5,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H7",
+   "fragment": "proximal",
+   "role": "screw",
+   "kind": "compression",
+   "origin": "ost",
+   "start": [
+    4.271,
+    -7.052,
+    -12.826
+   ],
+   "dir": [
+    -0.0589,
+    0.9972,
+    0.0461
+   ],
+   "len": 16.5,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H8",
+   "fragment": "proximal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "ost",
+   "start": [
+    4.947,
+    -6.28,
+    -18.749
+   ],
+   "dir": [
+    -0.0984,
+    0.9942,
+    0.0432
+   ],
+   "len": 12.5,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "H9",
+   "fragment": "proximal",
+   "role": "screw",
+   "kind": "locking",
+   "origin": "ost",
+   "start": [
+    5.544,
+    -5.859,
+    -24.881
+   ],
+   "dir": [
+    -0.0991,
+    0.9942,
+    0.0427
+   ],
+   "len": 12.5,
+   "len_rule": "bicortical"
+  },
+  {
+   "id": "K1",
+   "fragment": "proximal",
+   "role": "kwire",
+   "kind": "kwire",
+   "origin": "ost",
+   "start": [
+    10.673,
+    25.247,
+    -19.838
+   ],
+   "dir": [
+    -0.0693,
+    -0.9963,
+    -0.0509
+   ],
+   "len": 38.4,
+   "len_rule": "fixed",
+   "len_note": "measured from the bone entry (the drawn original started ~17 mm outside)"
+  },
+  {
+   "id": "K2",
+   "fragment": "proximal",
+   "role": "kwire",
+   "kind": "kwire",
+   "origin": "ost",
+   "start": [
+    9.359,
+    24.394,
+    -5.838
+   ],
+   "dir": [
+    -0.0679,
+    -0.9964,
+    -0.0508
+   ],
+   "len": 38.4,
+   "len_rule": "fixed",
+   "len_note": "measured from the bone entry (the drawn original started ~17 mm outside)"
+  }
+ ]
+}
