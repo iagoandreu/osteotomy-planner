@@ -30,7 +30,11 @@ ADDINS = os.path.dirname(ADDIN_DIR)
 GROUP = 'OsteotomyPlanner'
 MM = 0.1
 CM = 10.0
-NO_WINDOW = 0x08000000
+NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
+# Fusion's embedded Python sets PYTHONHOME/PYTHONPATH; an external interpreter
+# inheriting them dies at startup (macOS), so launch it without them.
+EXT_ENV = {k: v for k, v in os.environ.items()
+           if not (k.startswith('PYTHON') or k == '__PYVENV_LAUNCHER__')}
 PICK_PX = 10.0
 LIFT = 0.15
 
@@ -128,7 +132,7 @@ class Server:
     def __init__(self):
         self.proc = subprocess.Popen(bg().python_cmd() + [ENGINE, '--serve'],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
+                                     stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, env=EXT_ENV,
                                      text=True, bufsize=1)
         self.mtime = _engine_mtime()
 
